@@ -171,6 +171,31 @@ foreach (var flag in new[] { "", "--legacy" })
     }
     finally { process.Kill(); }
 }
+
+// a server that drops a kept-alive connection without answering: a write must be sent once, and reported
+{
+    using var process = Process.Start(new ProcessStartInfo("python3", [Path.Combine(folder, "drop.py")]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+    var writes = new (string, Func<Connection, Task>)[]
+    {
+        ("function call", c => c.CallAsync("write", [1])),
+        ("upload", c => c.UploadAsync(new MemoryStream([1, 2, 3]))),
+        ("delete where", c => c.DeleteWhereAsync("Employee", "salary > 1")),     // no body: .NET would send these again
+        ("logout", c => c.LogoutAsync()),
+    };
+    try
+    {
+        var url = "http://127.0.0.1:" + process.StandardOutput.ReadLine();
+        foreach (var (what, write) in writes)
+        {
+            await using var db = await Connection.OpenAsync(url);
+            await db.CatalogAsync();        // leaves a connection open
+            await Fails<NetworkException>("lost write: " + what, () => write(db));
+        }
+    }
+    finally { process.Kill(); }
+    Same("lost writes are sent once", writes.Length, process.StandardError.ReadToEnd().Split("POST ").Length - 1);
+}
+
 await Fails<NetworkException>("no server", () => Connection.OpenAsync("http://127.0.0.1:1", Login("a", "b")));
 await Fails<UsageException>("credentials in the URL", () => Connection.OpenAsync("http://user:pass@host"));
 Console.WriteLine($"{checks - failed}/{checks} checks passed");
