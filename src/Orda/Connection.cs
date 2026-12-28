@@ -129,6 +129,9 @@ public sealed class Connection : IAsyncDisposable
             m.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         }
         else if (r.Body is not null) m.Content = new StringContent(r.Body.ToJsonString(Wire.Json), Encoding.UTF8, "application/json");
+        // .NET sends a request without content again by itself, even a POST, if the connection closes before the reply.
+        // Empty content prevents that: a write must not be repeated.
+        else if (r.Method == HttpMethod.Post) m.Content = new ByteArrayContent(Array.Empty<byte>());
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (r.File is null) limit.CancelAfter(options.Timeout);
